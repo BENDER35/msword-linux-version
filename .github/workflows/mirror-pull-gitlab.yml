@@ -1,9 +1,9 @@
 name: Espejo GitLab -> GitHub (pull)
 
-# La direccion GitLab -> GitHub se hace desde GitHub Actions para no depender
-# de la cuota de CI de GitLab. Solo avanza ramas (fast-forward) y crea las que
-# falten; si una rama divergio, avisa y no la toca.
-
+# Respaldo programado del push mirror nativo de GitLab (Settings >
+# Repository > Mirroring). Solo avanza ramas (fast-forward) y crea las que
+# falten; si una rama divergio, avisa y no la toca. Sin bucles: empuja los
+# mismos SHA que ya existen en GitLab.
 on:
   schedule:
     - cron: '17 */6 * * *'
@@ -24,22 +24,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - name: Sincronizar GitLab -> GitHub
         env:
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
-          GITLAB_REPO: BENDER_5000/msword.git
+          GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
+          GL_TOKEN: ${{ secrets.GL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GL_NAME: BENDER_5000/msword-linux-version
         run: |
           set -euo pipefail
-          if [[ -z "${GITLAB_TOKEN:-}" ]]; then
-            echo "::error::Falta el secreto GITLAB_TOKEN"
-            exit 1
+          TOKEN="${GITLAB_TOKEN:-${GITLAB_MIRROR_TOKEN:-${GL_TOKEN:-}}}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::warning::Falta GITLAB_TOKEN/GITLAB_MIRROR_TOKEN en Secrets: espejo omitido"
+            exit 0
           fi
           git config user.name "mirror-bot"
           git config user.email "mirror@github.invalid"
-          git remote add gitlab "https://oauth2:${GITLAB_TOKEN}@gitlab.com/${GITLAB_REPO}"
+          git remote add gitlab "https://oauth2:${TOKEN}@gitlab.com/${GL_NAME}.git"
           git fetch --prune --tags gitlab '+refs/heads/*:refs/remotes/gitlab/*'
-
           while IFS= read -r ref; do
             branch="${ref#refs/remotes/gitlab/}"
             [[ "$branch" == "HEAD" ]] && continue
@@ -57,5 +59,4 @@ jobs:
               git push origin "refs/remotes/gitlab/${branch}:refs/heads/${branch}"
             fi
           done < <(git for-each-ref --format='%(refname)' refs/remotes/gitlab/)
-
           git push --tags origin || true
